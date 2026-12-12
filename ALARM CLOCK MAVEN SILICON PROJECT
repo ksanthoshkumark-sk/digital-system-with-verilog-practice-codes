@@ -1,0 +1,651 @@
+# Digital Alarm Clock Using Verilog HDL
+
+I developed this Digital Alarm Clock project while undertaking the **Verilog HDL course offered by Maven Silicon**.
+
+As part of my practical learning during the course, I designed and implemented a Digital Alarm Clock using Verilog HDL. The project consists of six functional modules: Timing Generator, Alarm Controller (FSM), Key Register, Counter, Alarm Register, and Display Driver.
+
+Each module was individually simulated and tested, followed by complete module integration and final simulation verification.
+
+**Tools Used:** Verilog HDL, EDA Playground, Icarus Verilog.
+
+Through this project, I gained hands-on experience in RTL design, FSM implementation, modular coding, testbench development, and simulation.
+
+EDA PLAY GROUND SIMULATION OUTPUT LINK;https://www.edaplayground.com/x/KafM
+
+SOURCE CODE 
+// ============================================================
+// DIGITAL ALARM CLOCK - COMBINED DESIGN FILE
+// Contains 6 individual modules + top-level integration module.
+// ============================================================
+
+// 1. TIMING GENERATOR
+module timing_generator #(
+    parameter DIVISOR = 10
+)(
+    input clk,
+    input reset,
+    output reg sec_tick
+);
+
+reg [31:0] count;
+
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        count <= 0;
+        sec_tick <= 0;
+    end
+    else
+    begin
+        if (count == DIVISOR - 1)
+        begin
+            count <= 0;
+            sec_tick <= 1;
+        end
+        else
+        begin
+            count <= count + 1;
+            sec_tick <= 0;
+        end
+    end
+end
+
+endmodule
+
+
+// 2. ALARM CONTROLLER (FSM)
+module alarm_controller(
+    input clk,
+    input reset,
+    input mode_btn,
+    input up_btn,
+    input alarm_match,
+    input stop_btn,
+    output wire time_hour_inc,
+    output wire time_min_inc,
+    output wire alarm_hour_inc,
+    output wire alarm_min_inc,
+    output wire alarm_active
+);
+
+localparam RUN             = 3'b000;
+localparam SET_TIME_HOUR   = 3'b001;
+localparam SET_TIME_MIN    = 3'b010;
+localparam SET_ALARM_HOUR  = 3'b011;
+localparam SET_ALARM_MIN   = 3'b100;
+localparam RING             = 3'b101;
+
+reg [2:0] state;
+reg [2:0] next_state;
+
+// State register
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+        state <= RUN;
+    else
+        state <= next_state;
+end
+
+// Next-state logic
+always @(*)
+begin
+    next_state = state;
+
+    case (state)
+        RUN:
+            if (alarm_match)
+                next_state = RING;
+            else if (mode_btn)
+                next_state = SET_TIME_HOUR;
+
+        SET_TIME_HOUR:
+            if (mode_btn)
+                next_state = SET_TIME_MIN;
+
+        SET_TIME_MIN:
+            if (mode_btn)
+                next_state = SET_ALARM_HOUR;
+
+        SET_ALARM_HOUR:
+            if (mode_btn)
+                next_state = SET_ALARM_MIN;
+
+        SET_ALARM_MIN:
+            if (mode_btn)
+                next_state = RUN;
+
+        RING:
+            if (stop_btn)
+                next_state = RUN;
+
+        default:
+            next_state = RUN;
+    endcase
+end
+
+// Control outputs
+assign time_hour_inc  = (state == SET_TIME_HOUR)  && up_btn;
+assign time_min_inc   = (state == SET_TIME_MIN)   && up_btn;
+assign alarm_hour_inc = (state == SET_ALARM_HOUR) && up_btn;
+assign alarm_min_inc  = (state == SET_ALARM_MIN)  && up_btn;
+assign alarm_active   = (state == RING);
+
+endmodule
+
+
+// 3. KEY REGISTER
+// Creates one-clock pulses from clean button inputs.
+module key_register(
+    input clk,
+    input reset,
+    input mode_key,
+    input up_key,
+    input stop_key,
+    output reg mode_btn,
+    output reg up_btn,
+    output reg stop_btn
+);
+
+reg mode_prev;
+reg up_prev;
+reg stop_prev;
+
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        mode_prev <= 0;
+        up_prev <= 0;
+        stop_prev <= 0;
+        mode_btn <= 0;
+        up_btn <= 0;
+        stop_btn <= 0;
+    end
+    else
+    begin
+        mode_btn <= mode_key && !mode_prev;
+        up_btn   <= up_key   && !up_prev;
+        stop_btn <= stop_key && !stop_prev;
+
+        mode_prev <= mode_key;
+        up_prev   <= up_key;
+        stop_prev <= stop_key;
+    end
+end
+
+endmodule
+
+
+// 4. COUNTER
+// Counts time in 24-hour HH:MM:SS format.
+module counter(
+    input clk,
+    input reset,
+    input sec_tick,
+    input time_hour_inc,
+    input time_min_inc,
+    output reg [4:0] hours,
+    output reg [5:0] minutes,
+    output reg [5:0] seconds
+);
+
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        hours <= 0;
+        minutes <= 0;
+        seconds <= 0;
+    end
+    else
+    begin
+        // Manual hour increment
+        if (time_hour_inc)
+        begin
+            if (hours == 23)
+                hours <= 0;
+            else
+                hours <= hours + 1;
+        end
+        // Manual minute increment
+        else if (time_min_inc)
+        begin
+            if (minutes == 59)
+                minutes <= 0;
+            else
+                minutes <= minutes + 1;
+        end
+        // Automatic time counting
+        else if (sec_tick)
+        begin
+            if (seconds == 59)
+            begin
+                seconds <= 0;
+
+                if (minutes == 59)
+                begin
+                    minutes <= 0;
+                    if (hours == 23)
+                        hours <= 0;
+                    else
+                        hours <= hours + 1;
+                end
+                else
+                    minutes <= minutes + 1;
+            end
+            else
+                seconds <= seconds + 1;
+        end
+    end
+end
+
+endmodule
+
+
+// 5. ALARM REGISTER
+// Stores alarm hours and minutes.
+module alarm_register(
+    input clk,
+    input reset,
+    input alarm_hour_inc,
+    input alarm_min_inc,
+    output reg [4:0] alarm_hours,
+    output reg [5:0] alarm_minutes
+);
+
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        alarm_hours <= 0;
+        alarm_minutes <= 0;
+    end
+    else
+    begin
+        if (alarm_hour_inc)
+        begin
+            if (alarm_hours == 23)
+                alarm_hours <= 0;
+            else
+                alarm_hours <= alarm_hours + 1;
+        end
+        else if (alarm_min_inc)
+        begin
+            if (alarm_minutes == 59)
+                alarm_minutes <= 0;
+            else
+                alarm_minutes <= alarm_minutes + 1;
+        end
+    end
+end
+
+endmodule
+
+
+// 6. DISPLAY DRIVER
+// Four-digit, common-anode, active-low seven-segment display.
+module display_driver #(
+    parameter SCAN_DIV = 50000
+)(
+    input clk,
+    input reset,
+    input [4:0] hours,
+    input [5:0] minutes,
+    output reg [6:0] seg,
+    output reg [3:0] an
+);
+
+reg [31:0] scan_count;
+reg [1:0] digit_sel;
+reg [3:0] digit;
+
+wire [3:0] hour_tens;
+wire [3:0] hour_ones;
+wire [3:0] min_tens;
+wire [3:0] min_ones;
+
+assign hour_tens = hours / 10;
+assign hour_ones = hours % 10;
+assign min_tens  = minutes / 10;
+assign min_ones  = minutes % 10;
+
+// Display scan counter
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        scan_count <= 0;
+        digit_sel <= 0;
+    end
+    else
+    begin
+        if (scan_count == SCAN_DIV - 1)
+        begin
+            scan_count <= 0;
+            digit_sel <= digit_sel + 1;
+        end
+        else
+            scan_count <= scan_count + 1;
+    end
+end
+
+// Digit selection and seven-segment decoding
+always @(*)
+begin
+    digit = 0;
+    an = 4'b1111;
+
+    case (digit_sel)
+        2'd0:
+        begin
+            digit = min_ones;
+            an = 4'b1110;
+        end
+        2'd1:
+        begin
+            digit = min_tens;
+            an = 4'b1101;
+        end
+        2'd2:
+        begin
+            digit = hour_ones;
+            an = 4'b1011;
+        end
+        2'd3:
+        begin
+            digit = hour_tens;
+            an = 4'b0111;
+        end
+    endcase
+
+    case (digit)
+        4'd0: seg = 7'b0000001;
+        4'd1: seg = 7'b1001111;
+        4'd2: seg = 7'b0010010;
+        4'd3: seg = 7'b0000110;
+        4'd4: seg = 7'b1001100;
+        4'd5: seg = 7'b0100100;
+        4'd6: seg = 7'b0100000;
+        4'd7: seg = 7'b0001111;
+        4'd8: seg = 7'b0000000;
+        4'd9: seg = 7'b0000100;
+        default: seg = 7'b1111111;
+    endcase
+end
+
+endmodule
+
+
+// ============================================================
+// TOP-LEVEL INTEGRATION MODULE
+// Connects all six design blocks together.
+// ============================================================
+module alarm_clock_top #(
+    parameter DIVISOR = 10,
+    parameter SCAN_DIV = 50000
+)(
+    input clk,
+    input reset,
+    input mode_key,
+    input up_key,
+    input stop_key,
+    output wire [6:0] seg,
+    output wire [3:0] an,
+    output wire alarm_active
+);
+
+wire sec_tick;
+wire mode_btn;
+wire up_btn;
+wire stop_btn;
+
+wire time_hour_inc;
+wire time_min_inc;
+wire alarm_hour_inc;
+wire alarm_min_inc;
+
+wire [4:0] hours;
+wire [5:0] minutes;
+wire [5:0] seconds;
+
+wire [4:0] alarm_hours;
+wire [5:0] alarm_minutes;
+
+wire alarm_match;
+reg alarm_enabled;
+reg alarm_fired;
+
+// Enable the alarm after the user changes the alarm setting.
+// Prevent repeated ringing while the clock remains at the alarm minute.
+always @(posedge clk or posedge reset)
+begin
+    if (reset)
+    begin
+        alarm_enabled <= 0;
+        alarm_fired <= 0;
+    end
+    else
+    begin
+        if (alarm_hour_inc || alarm_min_inc)
+            alarm_enabled <= 1;
+
+        if ((hours != alarm_hours) || (minutes != alarm_minutes))
+            alarm_fired <= 0;
+        else if (alarm_match)
+            alarm_fired <= 1;
+    end
+end
+
+assign alarm_match = alarm_enabled && !alarm_fired &&
+                     (hours == alarm_hours) &&
+                     (minutes == alarm_minutes);
+
+// 1. Timing Generator
+timing_generator #(.DIVISOR(DIVISOR)) TG (
+    .clk(clk),
+    .reset(reset),
+    .sec_tick(sec_tick)
+);
+
+// 2. Alarm Controller (FSM)
+alarm_controller AC (
+    .clk(clk),
+    .reset(reset),
+    .mode_btn(mode_btn),
+    .up_btn(up_btn),
+    .alarm_match(alarm_match),
+    .stop_btn(stop_btn),
+    .time_hour_inc(time_hour_inc),
+    .time_min_inc(time_min_inc),
+    .alarm_hour_inc(alarm_hour_inc),
+    .alarm_min_inc(alarm_min_inc),
+    .alarm_active(alarm_active)
+);
+
+// 3. Key Register
+key_register KR (
+    .clk(clk),
+    .reset(reset),
+    .mode_key(mode_key),
+    .up_key(up_key),
+    .stop_key(stop_key),
+    .mode_btn(mode_btn),
+    .up_btn(up_btn),
+    .stop_btn(stop_btn)
+);
+
+// 4. Counter
+counter CT (
+    .clk(clk),
+    .reset(reset),
+    .sec_tick(sec_tick),
+    .time_hour_inc(time_hour_inc),
+    .time_min_inc(time_min_inc),
+    .hours(hours),
+    .minutes(minutes),
+    .seconds(seconds)
+);
+
+// 5. Alarm Register
+alarm_register AR (
+    .clk(clk),
+    .reset(reset),
+    .alarm_hour_inc(alarm_hour_inc),
+    .alarm_min_inc(alarm_min_inc),
+    .alarm_hours(alarm_hours),
+    .alarm_minutes(alarm_minutes)
+);
+
+// 6. Display Driver
+display_driver #(.SCAN_DIV(SCAN_DIV)) DD (
+    .clk(clk),
+    .reset(reset),
+    .hours(hours),
+    .minutes(minutes),
+    .seg(seg),
+    .an(an)
+);
+
+endmodule
+
+TEST BENCH
+// ============================================================
+// DIGITAL ALARM CLOCK - FINAL INTEGRATION TESTBENCH
+// Tests alarm setting, alarm activation, and alarm stop.
+// ============================================================
+
+module tb_alarm_clock_top;
+
+reg clk;
+reg reset;
+reg mode_key;
+reg up_key;
+reg stop_key;
+
+wire [6:0] seg;
+wire [3:0] an;
+wire alarm_active;
+
+integer errors;
+
+// Use small divider values to keep simulation short.
+alarm_clock_top #(
+    .DIVISOR(2),
+    .SCAN_DIV(2)
+) DUT (
+    .clk(clk),
+    .reset(reset),
+    .mode_key(mode_key),
+    .up_key(up_key),
+    .stop_key(stop_key),
+    .seg(seg),
+    .an(an),
+    .alarm_active(alarm_active)
+);
+
+// Clock generation: 10 time units per cycle.
+always #5 clk = ~clk;
+
+// Generate one clean MODE button press.
+task press_mode;
+begin
+    @(negedge clk);
+    mode_key = 1;
+    @(negedge clk);
+    mode_key = 0;
+    @(negedge clk);
+end
+endtask
+
+// Generate one clean UP button press.
+task press_up;
+begin
+    @(negedge clk);
+    up_key = 1;
+    @(negedge clk);
+    up_key = 0;
+    @(negedge clk);
+end
+endtask
+
+// Generate one clean STOP button press.
+task press_stop;
+begin
+    @(negedge clk);
+    stop_key = 1;
+    @(negedge clk);
+    stop_key = 0;
+    @(negedge clk);
+end
+endtask
+
+initial
+begin
+    clk = 0;
+    reset = 1;
+    mode_key = 0;
+    up_key = 0;
+    stop_key = 0;
+    errors = 0;
+
+    $dumpfile("alarm_clock_top.vcd");
+    $dumpvars(0, tb_alarm_clock_top);
+
+    // Apply and release reset.
+    repeat (2) @(negedge clk);
+    reset = 0;
+
+    // FSM: RUN -> SET_TIME_HOUR -> SET_TIME_MIN
+    // -> SET_ALARM_HOUR -> SET_ALARM_MIN.
+    press_mode();
+    press_mode();
+    press_mode();
+    press_mode();
+
+    // Set alarm to 00:01.
+    press_up();
+
+    // Return to RUN state.
+    press_mode();
+
+    // Wait long enough for the simulated clock to reach 00:01.
+    // DIVISOR=2 makes each simulated second take two input clocks.
+    repeat (140) @(negedge clk);
+    #1;
+
+    $display("Alarm time set = %02d:%02d",
+             DUT.alarm_hours, DUT.alarm_minutes);
+    $display("Current time   = %02d:%02d:%02d",
+             DUT.hours, DUT.minutes, DUT.seconds);
+    $display("Alarm activated = %b", alarm_active);
+
+    if (alarm_active !== 1'b1)
+    begin
+        $display("ERROR: Alarm did not activate.");
+        errors = errors + 1;
+    end
+
+    // Stop the alarm.
+    press_stop();
+    #1;
+
+    $display("Alarm after stop = %b", alarm_active);
+
+    if (alarm_active !== 1'b0)
+    begin
+        $display("ERROR: Alarm did not stop.");
+        errors = errors + 1;
+    end
+
+    if (errors == 0)
+        $display("FINAL PROJECT TEST PASSED");
+    else
+        $display("FINAL PROJECT TEST FAILED: %0d error(s)", errors);
+
+    $finish;
+end
+
+endmodule
+
